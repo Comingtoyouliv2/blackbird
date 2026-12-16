@@ -60,7 +60,7 @@ export function LatencyPanel() {
               ))}
             </tbody>
           </table>
-          <p className="lat-note">One-way is half the ping round trip, so no clock is involved. Best bid/ask arrives over the socket every {ms(pct(w.bboGap, 50))}. Full depth is polled over REST (round trip {ms(pct(w.restRtt, 50))}) and refreshes every {ms(pct(w.bookGap, 50))}, because the socket only pushes it every 5–20 s. Block time → received ({ms(pct(w.bboLag, 50))}) also includes exchange publishing and clock offset.</p>
+          <p className="lat-note">One-way is half the ping round trip, so no clock is involved. Best bid/ask arrives over the socket every {ms(pct(w.bboGap, 50))}. Full depth is polled over REST 5 times a second (half of Hyperliquid's 1200 weight/min limit; round trip {ms(pct(w.restRtt, 50))}) and changes every {ms(pct(w.bookGap, 50))}, because the socket only pushes it every 5–20 s. Block time → received ({ms(pct(w.bboLag, 50))}) also includes exchange publishing and clock offset.</p>
         </div>
         {GATEWAYS.map(g => {
           const s = latency.summary(g.id)

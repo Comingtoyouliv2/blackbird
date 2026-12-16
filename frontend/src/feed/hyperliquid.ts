@@ -6,6 +6,9 @@ import { store, type Level, type Side, type Trade } from './store'
 const WS_URL = import.meta.env.VITE_HL_WS ?? 'wss://api.hyperliquid.xyz/ws'
 const INFO_URL = import.meta.env.VITE_HL_INFO ?? 'https://api.hyperliquid.xyz/info'
 
+const DEPTH_MS = 200
+const MAX_INFLIGHT = 3
+
 const hlInterval = (tf: string) => (tf === '1D' ? '1d' : tf)
 
 async function info<T>(body: unknown): Promise<T> {
@@ -102,26 +105,43 @@ export class HyperliquidSource {
     for (const type of ['l2Book', 'bbo', 'trades', 'activeAssetCtx']) this.sub({ type, coin })
   }
 
-  private depthTimer = 0
-  /**
-   * The WebSocket l2Book channel only pushes every 5-20 s, while the REST snapshot is fresh on
-   * every request. Poll it for the market on screen (weight 2 x 1/s, well under the 1200/min limit).
+  /*
+   * Full order book over REST. The WebSocket l2Book channel only pushes every 5-20 s, while the
+   * REST snapshot is fresh on every request and the book changes about once per block (~200 ms).
+   *
+   * Hyperliquid limit: 1200 weight per IP per minute, l2Book = 2 -> at most 10 requests/s.
+   * We send one request every DEPTH_MS (5/s = 600 weight/min, half the budget, leaving room for
+   * candles, meta and a second tab), only for the market on screen, without waiting for the
+   * previous answer (up to MAX_INFLIGHT), and drop answers older than what we already have.
+   * On HTTP 429 we slow to 1 request/s for 30 s.
    */
+  private depthTimer = 0
+  private inflight = 0
+  private slowUntil = 0
   private pollDepth() {
     clearTimeout(this.depthTimer)
-    const sym = this.active
-    const coin = marketBy(sym).coin
-    const sent = performance.timeOrigin + performance.now()
-    info<{ coin: string; time: number; levels: { px: string; sz: string }[][] }>({ type: 'l2Book', coin })
-      .then(d => {
-        if (sym !== this.active) return
-        const recv = performance.timeOrigin + performance.now()
-        store.record('restRtt', recv - sent)
-        this.applyDepth(sym, d, recv, 'rest')
-        store.notify()
-      })
-      .catch(() => {})
-      .finally(() => { if (sym === this.active) this.depthTimer = window.setTimeout(() => this.pollDepth(), 1000) })
+    const tick = () => {
+      const slow = performance.now() < this.slowUntil
+      this.depthTimer = window.setTimeout(tick, slow ? 1000 : DEPTH_MS)
+      if (this.inflight >= MAX_INFLIGHT || document.hidden) return
+      const sym = this.active
+      const sent = performance.timeOrigin + performance.now()
+      this.inflight++
+      fetch(INFO_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'l2Book', coin: marketBy(sym).coin }) })
+        .then(async r => {
+          if (r.status === 429) { this.slowUntil = performance.now() + 30000; return }
+          if (!r.ok) return
+          const d = await r.json()
+          const recv = performance.timeOrigin + performance.now()
+          store.record('restRtt', recv - sent)
+          if (sym !== this.active) return
+          this.applyDepth(sym, d, recv, 'rest')
+          store.notify()
+        })
+        .catch(() => {})
+        .finally(() => { this.inflight-- })
+    }
+    tick()
   }
 
   private applyDepth(sym: string, data: { time: number; levels: { px: string; sz: string }[][] }, recv: number, via: 'ws' | 'rest') {
