@@ -229,3 +229,6 @@ form { display: flex; flex-direction: column; gap: 10px; }
   .stack td::before { content: attr(data-l); float: left; width: 7.5em; margin-left: -7.5em; color: var(--faint); font-family: Geist, sans-serif; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+.lat-card.feed { grid-column: 1 / -1; }
+.lat-card.feed tr.tot td { border-top: 0; padding-top: 3px; }

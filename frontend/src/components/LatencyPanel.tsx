@@ -9,7 +9,15 @@ const KINDS = [['valid', 'Valid'], ['modified', 'Modified in transit'], ['replay
 
 export function LatencyPanel() {
   useLatency(); useFeed()
-  const lag = store.feedLag, rtt = store.rtt
+  const w = store.ws
+  const half = w.rtt.map(x => x / 2)
+  const rows: [string, number[], string?][] = [
+    ['Network one-way (RTT / 2)', half, 'tot'],
+    ['Ping round trip', w.rtt],
+    ['Socket → handler', w.queue],
+    ['Parse + apply', w.handle],
+    ['Handler → next frame', w.paint],
+  ]
   const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN)
   const [note, setNote] = useState('')
   const gw = gatewayNow()
@@ -42,17 +50,17 @@ export function LatencyPanel() {
       </div>
 
       <div className="lat-grid">
-        <div className="lat-card">
-          <h4>Feed: {store.source || '—'} → blackbird <span className="dim">n = {lag.length}</span></h4>
+        <div className="lat-card feed">
+          <h4>WebSocket: {store.source || '—'} → blackbird <span className="dim">n = {w.rtt.length}</span></h4>
           <table>
-            <thead><tr><th>Measure</th><th>Mean</th><th>Median</th><th>p99</th></tr></thead>
+            <thead><tr><th>Stage</th><th>Mean</th><th>Median</th><th>p99</th></tr></thead>
             <tbody>
-              <tr><td>Trade time → received</td><td>{ms(mean(lag))}</td><td>{ms(pct(lag, 50))}</td><td>{ms(pct(lag, 99))}</td></tr>
-              <tr><td>WebSocket round trip</td><td>{ms(mean(rtt))}</td><td>{ms(pct(rtt, 50))}</td><td>{ms(pct(rtt, 99))}</td></tr>
-              <tr><td>Network one-way (≈ RTT / 2)</td><td>{ms(mean(rtt) / 2)}</td><td>{ms(pct(rtt, 50) / 2)}</td><td>—</td></tr>
+              {rows.map(([label, xs, k]) => (
+                <tr key={label} className={k}><td>{label}</td><td>{ms(mean(xs))}</td><td>{ms(pct(xs, 50))}</td><td>{ms(pct(xs, 99))}</td></tr>
+              ))}
             </tbody>
           </table>
-          <p className="lat-note">Trade time is the exchange's block time, so this includes exchange-side publishing delay and this computer's clock offset.</p>
+          <p className="lat-note">One-way is half the ping round trip, so no clock is involved. Best-bid/ask updates arrive every {ms(pct(w.bboGap, 50))}; full depth every {ms(pct(w.bookGap, 50))}. Block time → received ({ms(pct(w.bboLag, 50))}) also includes exchange publishing and clock offset.</p>
         </div>
         {GATEWAYS.map(g => {
           const s = latency.summary(g.id)

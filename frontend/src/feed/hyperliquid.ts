@@ -50,11 +50,17 @@ export class HyperliquidSource {
       clearInterval(this.ping)
       const ping = () => { this.pingAt = performance.now(); this.send({ method: 'ping' }) }
       ping()
-      this.ping = window.setInterval(ping, 5000)
+      this.ping = window.setInterval(ping, 1000)
       store.notify()
       onOpen?.(true)
     }
-    ws.onmessage = e => this.onMessage(e.data)
+    ws.onmessage = e => {
+      const t0 = performance.now()
+      store.record('queue', t0 - e.timeStamp) // socket event queued -> handler runs
+      if (this.onMessage(e.data) === false) return
+      store.record('handle', performance.now() - t0) // parse + apply to store + React notify
+      requestAnimationFrame(() => store.record('paint', performance.now() - t0)) // -> next frame
+    }
     ws.onerror = () => onOpen?.(false)
     ws.onclose = () => {
       this.seenTrades.clear()
@@ -85,12 +91,14 @@ export class HyperliquidSource {
   watch(sym: string) {
     if (sym === this.active) return
     if (this.active) {
+      this.lastBbo = this.lastBook = 0
+      store.state(this.active).bbo = { time: 0, recv: 0 }
       const c = marketBy(this.active).coin
-      for (const type of ['l2Book', 'trades', 'activeAssetCtx']) this.unsub({ type, coin: c })
+      for (const type of ['l2Book', 'bbo', 'trades', 'activeAssetCtx']) this.unsub({ type, coin: c })
     }
     this.active = sym
     const coin = marketBy(sym).coin
-    for (const type of ['l2Book', 'trades', 'activeAssetCtx']) this.sub({ type, coin })
+    for (const type of ['l2Book', 'bbo', 'trades', 'activeAssetCtx']) this.sub({ type, coin })
   }
 
   /** Load candle history over REST, then stream the open candle. */
@@ -129,16 +137,16 @@ export class HyperliquidSource {
     store.notify()
   }
 
-  private onMessage(raw: string) {
-    const recv = Date.now()
+  private lastBbo = 0
+  private lastBook = 0
+
+  /** Returns false for messages that change nothing on screen. */
+  private onMessage(raw: string): boolean | void {
+    const recv = performance.timeOrigin + performance.now()
     let msg: { channel: string; data: any }
     try { msg = JSON.parse(raw) } catch { return }
     const { channel, data } = msg
-    if (channel === 'pong') {
-      store.rtt.push(performance.now() - this.pingAt)
-      if (store.rtt.length > 200) store.rtt.shift()
-      return
-    }
+    if (channel === 'pong') { store.record('rtt', performance.now() - this.pingAt); return false }
     if (channel === 'allMids') {
       const mids: Record<string, string> = data.mids ?? data
       for (const [coin, px] of Object.entries(mids)) {
@@ -155,7 +163,20 @@ export class HyperliquidSource {
       const sym = this.bySymbolCoin.get(data.coin)
       if (!sym) return
       const lv = (ls: { px: string; sz: string }[]): Level[] => ls.map(l => ({ px: +l.px, sz: +l.sz }))
-      store.state(sym).book = { bids: lv(data.levels[0]), asks: lv(data.levels[1]), time: data.time, recv }
+      const st = store.state(sym)
+      if (this.lastBook && sym === this.active) store.record('bookGap', recv - this.lastBook)
+      if (sym === this.active) this.lastBook = recv
+      st.depth = { bids: lv(data.levels[0]), asks: lv(data.levels[1]), time: data.time, recv }
+      store.merge(sym)
+    } else if (channel === 'bbo') {
+      const sym = this.bySymbolCoin.get(data.coin)
+      if (!sym) return
+      const [b, a] = data.bbo as ({ px: string; sz: string } | null)[]
+      const st = store.state(sym)
+      if (st.bbo.time) { store.record('bboLag', recv - data.time); store.record('bboGap', recv - this.lastBbo) }
+      this.lastBbo = recv
+      st.bbo = { bid: b ? { px: +b.px, sz: +b.sz } : undefined, ask: a ? { px: +a.px, sz: +a.sz } : undefined, time: data.time, recv }
+      store.merge(sym)
     } else if (channel === 'trades') {
       const list = data as { coin: string; side: string; px: string; sz: string; time: number; tid: number }[]
       if (!list.length) return

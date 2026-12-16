@@ -11,7 +11,12 @@ export interface Book { bids: Level[]; asks: Level[]; time: number; recv: number
 
 export interface MarketState {
   ticker: Ticker
+  /** What the UI and paper matching use: full depth with the latest best bid/ask laid over it. */
   book: Book
+  /** Last full-depth snapshot (l2Book, pushed only every few seconds). */
+  depth: Book
+  /** Last best bid/offer (bbo, pushed every block). */
+  bbo: { bid?: Level; ask?: Level; time: number; recv: number }
   trades: Trade[]
   bars: Map<string, Bar[]>
   barsReady: Set<string>
@@ -30,14 +35,31 @@ class Store {
   note = ''
   /** Receive-time minus exchange-time for recent trades (ms). Includes clock offset. */
   feedLag: number[] = []
-  /** WebSocket ping round-trip times to the feed (ms). */
-  rtt: number[] = []
+  /** WebSocket delivery measurements (ms), newest last. */
+  ws = { rtt: [] as number[], bboLag: [] as number[], bboGap: [] as number[], bookGap: [] as number[], queue: [] as number[], handle: [] as number[], paint: [] as number[] }
+  record(k: keyof Store['ws'], v: number) {
+    const a = this.ws[k]
+    a.push(v)
+    if (a.length > 600) a.shift()
+  }
+
+  /** Lay the latest best bid/ask over the last depth snapshot, whichever is newer wins at the top. */
+  merge(sym: string) {
+    const s = this.state(sym)
+    const { depth: d, bbo: b } = s
+    if (!b.time || b.time < d.time) { s.book = d; return }
+    const asks = b.ask ? [b.ask, ...d.asks.filter(l => l.px > b.ask!.px)] : d.asks
+    const bids = b.bid ? [b.bid, ...d.bids.filter(l => l.px < b.bid!.px)] : d.bids
+    s.book = { asks, bids, time: b.time, recv: b.recv }
+  }
 
   constructor() {
     for (const m of MARKETS) {
       this.states.set(m.symbol, {
         ticker: { mark: 0, oracle: 0, prevDay: 0, vol24: 0, oi: 0, funding: 0 },
         book: { bids: [], asks: [], time: 0, recv: 0 },
+        depth: { bids: [], asks: [], time: 0, recv: 0 },
+        bbo: { time: 0, recv: 0 },
         trades: [],
         bars: new Map(),
         barsReady: new Set(),
