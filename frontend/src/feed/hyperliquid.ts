@@ -1,0 +1,181 @@
+// Live public market data from Hyperliquid (no API key).
+// WebSocket: wss://api.hyperliquid.xyz/ws   REST: POST https://api.hyperliquid.xyz/info
+import { MARKETS, TIMEFRAMES, marketBy, tickFor } from '../markets'
+import { store, type Level, type Side, type Trade } from './store'
+
+const WS_URL = import.meta.env.VITE_HL_WS ?? 'wss://api.hyperliquid.xyz/ws'
+const INFO_URL = import.meta.env.VITE_HL_INFO ?? 'https://api.hyperliquid.xyz/info'
+
+const hlInterval = (tf: string) => (tf === '1D' ? '1d' : tf)
+
+async function info<T>(body: unknown): Promise<T> {
+  const r = await fetch(INFO_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  if (!r.ok) throw new Error(`info ${r.status}`)
+  return r.json()
+}
+
+export class HyperliquidSource {
+  private ws: WebSocket | null = null
+  private subs = new Set<string>() // JSON of active subscriptions, re-sent on reconnect
+  private ping = 0
+  private retry = 0
+  private bySymbolCoin = new Map(MARKETS.map(m => [m.coin, m.symbol]))
+  private active = ''
+  private activeTf = ''
+
+  /** Resolves true once the socket opens, false if it can't within `ms`. */
+  start(ms = 5000): Promise<boolean> {
+    return new Promise(resolve => {
+      let done = false
+      const finish = (ok: boolean) => { if (!done) { done = true; resolve(ok) } }
+      setTimeout(() => finish(false), ms)
+      this.connect(finish)
+      this.loadMeta().catch(() => {})
+    })
+  }
+
+  private connect(onOpen?: (ok: boolean) => void) {
+    let ws: WebSocket
+    try { ws = new WebSocket(WS_URL) } catch { onOpen?.(false); return }
+    this.ws = ws
+    ws.onopen = () => {
+      this.retry = 0
+      store.status = 'live'
+      store.source = 'Hyperliquid'
+      store.note = ''
+      this.send({ method: 'subscribe', subscription: { type: 'allMids' } })
+      for (const s of this.subs) this.send({ method: 'subscribe', subscription: JSON.parse(s) })
+      clearInterval(this.ping)
+      this.ping = window.setInterval(() => this.send({ method: 'ping' }), 20000)
+      store.notify()
+      onOpen?.(true)
+    }
+    ws.onmessage = e => this.onMessage(e.data)
+    ws.onerror = () => onOpen?.(false)
+    ws.onclose = () => {
+      clearInterval(this.ping)
+      if (store.status !== 'live') return
+      store.note = 'Reconnecting…'
+      store.notify()
+      setTimeout(() => this.connect(), Math.min(10000, 500 * 2 ** this.retry++))
+    }
+  }
+
+  private send(msg: unknown) {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg))
+  }
+  private sub(sub: Record<string, unknown>) {
+    const k = JSON.stringify(sub)
+    if (this.subs.has(k)) return
+    this.subs.add(k)
+    this.send({ method: 'subscribe', subscription: sub })
+  }
+  private unsub(sub: Record<string, unknown>) {
+    const k = JSON.stringify(sub)
+    if (!this.subs.delete(k)) return
+    this.send({ method: 'unsubscribe', subscription: sub })
+  }
+
+  /** Stream book, trades and asset context for the market on screen. */
+  watch(sym: string) {
+    if (sym === this.active) return
+    if (this.active) {
+      const c = marketBy(this.active).coin
+      for (const type of ['l2Book', 'trades', 'activeAssetCtx']) this.unsub({ type, coin: c })
+    }
+    this.active = sym
+    const coin = marketBy(sym).coin
+    for (const type of ['l2Book', 'trades', 'activeAssetCtx']) this.sub({ type, coin })
+  }
+
+  /** Load candle history over REST, then stream the open candle. */
+  watchBars(sym: string, tf: string) {
+    const m = marketBy(sym)
+    const key = `${sym}|${tf}`
+    if (this.activeTf && this.activeTf !== key) {
+      const [s, t] = this.activeTf.split('|')
+      this.unsub({ type: 'candle', coin: marketBy(s).coin, interval: hlInterval(t) })
+    }
+    this.activeTf = key
+    this.sub({ type: 'candle', coin: m.coin, interval: hlInterval(tf) })
+    const st = store.state(sym)
+    if (st.barsReady.has(tf)) return
+    const end = Date.now()
+    const start = end - TIMEFRAMES[tf] * 1000 * 400
+    info<HlCandle[]>({ type: 'candleSnapshot', req: { coin: m.coin, interval: hlInterval(tf), startTime: start, endTime: end } })
+      .then(cs => {
+        const bars = store.bars(sym, tf)
+        bars.splice(0, bars.length, ...cs.map(toBar))
+        st.barsReady.add(tf)
+        store.notify()
+      })
+      .catch(() => {})
+  }
+
+  private async loadMeta() {
+    const meta = await info<{ universe: { name: string; szDecimals: number; maxLeverage: number }[] }>({ type: 'meta' })
+    for (const u of meta.universe) {
+      const sym = this.bySymbolCoin.get(u.name)
+      if (!sym) continue
+      const m = marketBy(sym)
+      m.sizeStep = 10 ** -u.szDecimals
+      m.maxLev = u.maxLeverage
+    }
+    store.notify()
+  }
+
+  private onMessage(raw: string) {
+    const recv = Date.now()
+    let msg: { channel: string; data: any }
+    try { msg = JSON.parse(raw) } catch { return }
+    const { channel, data } = msg
+    if (channel === 'allMids') {
+      const mids: Record<string, string> = data.mids ?? data
+      for (const [coin, px] of Object.entries(mids)) {
+        const sym = this.bySymbolCoin.get(coin)
+        if (!sym) continue
+        const st = store.state(sym)
+        const p = +px
+        if (!st.ticker.mark) st.ticker.mark = p
+        if (sym !== this.active) st.ticker.mark = p // active market gets markPx from activeAssetCtx
+        const m = marketBy(sym)
+        if (m.tick !== tickFor(p) && p > 0) m.tick = tickFor(p)
+      }
+    } else if (channel === 'l2Book') {
+      const sym = this.bySymbolCoin.get(data.coin)
+      if (!sym) return
+      const lv = (ls: { px: string; sz: string }[]): Level[] => ls.map(l => ({ px: +l.px, sz: +l.sz }))
+      store.state(sym).book = { bids: lv(data.levels[0]), asks: lv(data.levels[1]), time: data.time, recv }
+    } else if (channel === 'trades') {
+      const list = data as { coin: string; side: string; px: string; sz: string; time: number; tid: number }[]
+      if (!list.length) return
+      const sym = this.bySymbolCoin.get(list[0].coin)
+      if (!sym) return
+      const ts: Trade[] = list.map(t => ({ id: String(t.tid), px: +t.px, sz: +t.sz, side: (t.side === 'B' ? 'buy' : 'sell') as Side, t: t.time, recv }))
+      ts.sort((a, b) => b.t - a.t)
+      store.addTrades(sym, ts)
+      for (const t of [...ts].reverse()) store.pushPrice(sym, t.px, t.t, t.sz, TIMEFRAMES)
+    } else if (channel === 'activeAssetCtx') {
+      const sym = this.bySymbolCoin.get(data.coin)
+      if (!sym) return
+      const c = data.ctx
+      Object.assign(store.state(sym).ticker, {
+        mark: +c.markPx, oracle: +c.oraclePx, prevDay: +c.prevDayPx, vol24: +c.dayNtlVlm, oi: +c.openInterest * +c.markPx, funding: +c.funding,
+      })
+    } else if (channel === 'candle') {
+      const c = data as HlCandle
+      const sym = this.bySymbolCoin.get(c.s)
+      const tf = Object.keys(TIMEFRAMES).find(k => hlInterval(k) === c.i)
+      if (!sym || !tf || !store.state(sym).barsReady.has(tf)) return
+      const bars = store.bars(sym, tf)
+      const b = toBar(c)
+      const last = bars[bars.length - 1]
+      if (last && last.time === b.time) Object.assign(last, b)
+      else if (!last || b.time > last.time) bars.push(b)
+    } else return
+    store.notify()
+  }
+}
+
+interface HlCandle { t: number; T: number; s: string; i: string; o: string; c: string; h: string; l: string; v: string; n: number }
+const toBar = (c: HlCandle) => ({ time: Math.floor(c.t / 1000), open: +c.o, high: +c.h, low: +c.l, close: +c.c, volume: +c.v })
