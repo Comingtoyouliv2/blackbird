@@ -63,7 +63,7 @@ export function LatencyPanel() {
       </div>
 
       <table className="stack lat-log">
-        <thead><tr><th>Time</th><th>Gateway</th><th>Record</th><th>Order</th>{STAGES.map(s => <th key={s[0]}>{s[0]}</th>)}<th>Result</th></tr></thead>
+        <thead><tr><th>Time</th><th>Gateway</th><th>Record</th><th>Order</th>{STAGES.map(s => <th key={s[0]}>{s[0][0].toUpperCase() + s[0].slice(1)}</th>)}<th>Result</th></tr></thead>
         <tbody>
           {recs.map(r => (
             <tr key={r.id}>

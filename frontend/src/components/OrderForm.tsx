@@ -20,6 +20,7 @@ export function OrderForm({ market, pick, onToast }: { market: Market; pick: { p
   const mark = markOf(market.symbol)
 
   useEffect(() => { setPx(mark ? mark.toFixed(pd) : ''); setSize(''); setPct(0); setLev(l => Math.min(l, market.maxLev)) }, [market]) // eslint-disable-line
+  useEffect(() => { if (mark && !px) setPx(mark.toFixed(pd)) }, [mark > 0]) // eslint-disable-line
   useEffect(() => { if (pick) { setType('limit'); setPx(pick.px.toFixed(pd)) } }, [pick]) // eslint-disable-line
 
   const execPx = type === 'market' ? mark : parseFloat(px) || 0
@@ -52,7 +53,7 @@ export function OrderForm({ market, pick, onToast }: { market: Market; pick: { p
       <div className="seg">
         <button className={type === 'market' ? 'on' : ''} onClick={() => setType('market')}>Market</button>
         <button className={type === 'limit' ? 'on' : ''} onClick={() => setType('limit')}>Limit</button>
-        <div className="lev">Cross · <b>{lev}×</b></div>
+        <div className="lev">Cross <b>{lev}×</b></div>
       </div>
       <div className="sides">
         <button className={side === 'buy' ? 'buy on' : 'buy'} onClick={() => setSide('buy')}>Buy / Long</button>

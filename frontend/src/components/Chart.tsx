@@ -3,10 +3,10 @@ import { CandlestickSeries, ColorType, createChart, HistogramSeries, type IChart
 import { decimals, TIMEFRAMES, type Market } from '../markets'
 import { feed, store, type Bar } from '../feed'
 
-const UP = '#2ebd85'
-const DOWN = '#f0546a'
+const UP = '#34c38f'
+const DOWN = '#f6465d'
 const toCandle = (b: Bar) => ({ time: b.time as UTCTimestamp, open: b.open, high: b.high, low: b.low, close: b.close })
-const toVol = (b: Bar) => ({ time: b.time as UTCTimestamp, value: b.volume, color: b.close >= b.open ? 'rgba(46,189,133,0.35)' : 'rgba(240,84,106,0.35)' })
+const toVol = (b: Bar) => ({ time: b.time as UTCTimestamp, value: b.volume, color: b.close >= b.open ? 'rgba(52,195,143,0.22)' : 'rgba(246,70,93,0.22)' })
 
 export function Chart({ market }: { market: Market }) {
   const box = useRef<HTMLDivElement>(null)
@@ -19,15 +19,15 @@ export function Chart({ market }: { market: Market }) {
   useEffect(() => {
     const c = createChart(box.current!, {
       autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: 'transparent' }, textColor: '#8a93a6', fontFamily: 'Inter, system-ui, sans-serif', fontSize: 11, attributionLogo: false },
-      grid: { vertLines: { color: 'rgba(138,147,166,0.07)' }, horzLines: { color: 'rgba(138,147,166,0.07)' } },
-      rightPriceScale: { borderColor: 'rgba(138,147,166,0.15)' },
-      timeScale: { borderColor: 'rgba(138,147,166,0.15)', timeVisible: true, rightOffset: 6, secondsVisible: false },
-      crosshair: { mode: 0 },
+      layout: { background: { type: ColorType.Solid, color: 'transparent' }, textColor: '#5f5f68', fontFamily: 'Geist, Inter, system-ui, sans-serif', fontSize: 11, attributionLogo: false },
+      grid: { vertLines: { color: 'rgba(255,255,255,0.025)' }, horzLines: { color: 'rgba(255,255,255,0.025)' } },
+      rightPriceScale: { borderColor: '#1d1d21', scaleMargins: { top: 0.08, bottom: 0.22 } },
+      timeScale: { borderColor: '#1d1d21', timeVisible: true, rightOffset: 6, secondsVisible: false },
+      crosshair: { mode: 0, vertLine: { color: '#3a3a40', labelBackgroundColor: '#27272c' }, horzLine: { color: '#3a3a40', labelBackgroundColor: '#27272c' } },
     })
     candles.current = c.addSeries(CandlestickSeries, { upColor: UP, downColor: DOWN, wickUpColor: UP, wickDownColor: DOWN, borderVisible: false })
     vols.current = c.addSeries(HistogramSeries, { priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false })
-    c.priceScale('vol').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } })
+    c.priceScale('vol').applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } })
     chart.current = c
     return () => c.remove()
   }, [])
@@ -46,6 +46,8 @@ export function Chart({ market }: { market: Market }) {
       if (!bars.length) return
       if (!loaded) {
         candles.current!.applyOptions({ priceFormat: { type: 'price', precision: decimals(market.tick), minMove: market.tick } })
+        const d = decimals(market.tick)
+        chart.current!.applyOptions({ localization: { priceFormatter: (p: number) => p.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) } })
         candles.current!.setData(bars.map(toCandle))
         vols.current!.setData(bars.map(toVol))
         chart.current!.timeScale().setVisibleLogicalRange({ from: bars.length - 120, to: bars.length + 6 })

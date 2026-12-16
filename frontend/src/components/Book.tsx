@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { decimals, type Market } from '../markets'
-import { store } from '../feed'
+import { markOf, store } from '../feed'
 import { fmt, time, useFeed } from '../hooks'
 
 const DEPTH = 10
@@ -21,11 +21,15 @@ export function Book({ market, onPrice }: { market: Market; onPrice: (px: number
   const spread = asks.length && bids.length ? asks[0].px - bids[0].px : NaN
   const trades = store.state(market.symbol).trades
   const book = store.state(market.symbol).book
+  const mark = markOf(market.symbol)
+  const prev = useRef(mark)
+  const dir = mark > prev.current ? 'up' : mark < prev.current ? 'down' : ''
+  useEffect(() => { if (mark !== prev.current) prev.current = mark })
 
   return (
     <section className="panel book">
       <div className="tabs">
-        <button className={tab === 'book' ? 'on' : ''} onClick={() => setTab('book')}>Order book</button>
+        <button className={tab === 'book' ? 'on' : ''} onClick={() => setTab('book')}>Book</button>
         <button className={tab === 'trades' ? 'on' : ''} onClick={() => setTab('trades')}>Trades</button>
         {tab === 'book' && (
           <select aria-label="Price grouping" value={gi} onChange={e => setGi(+e.target.value)}>
@@ -45,7 +49,8 @@ export function Book({ market, onPrice }: { market: Market; onPrice: (px: number
             ))}
           </div>
           <div className="spread">
-            <span>Spread</span><span>{fmt(spread, pd)}</span><span>{asks.length ? fmt((spread / asks[0].px) * 100, 3) : '—'}%</span>
+            <b className={dir}>{mark ? fmt(mark, pd) : '—'}</b>
+            <span>Spread {fmt(spread, pd)} · {asks.length ? fmt((spread / asks[0].px) * 100, 3) : '—'}%</span>
           </div>
           <div className="bids">
             {bids.map((l, i) => (
