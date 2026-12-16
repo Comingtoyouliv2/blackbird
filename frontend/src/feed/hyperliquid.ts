@@ -91,14 +91,47 @@ export class HyperliquidSource {
   watch(sym: string) {
     if (sym === this.active) return
     if (this.active) {
-      this.lastBbo = this.lastBook = 0
+      this.lastBbo = 0
       store.state(this.active).bbo = { time: 0, recv: 0 }
       const c = marketBy(this.active).coin
       for (const type of ['l2Book', 'bbo', 'trades', 'activeAssetCtx']) this.unsub({ type, coin: c })
     }
     this.active = sym
+    this.pollDepth()
     const coin = marketBy(sym).coin
     for (const type of ['l2Book', 'bbo', 'trades', 'activeAssetCtx']) this.sub({ type, coin })
+  }
+
+  private depthTimer = 0
+  /**
+   * The WebSocket l2Book channel only pushes every 5-20 s, while the REST snapshot is fresh on
+   * every request. Poll it for the market on screen (weight 2 x 1/s, well under the 1200/min limit).
+   */
+  private pollDepth() {
+    clearTimeout(this.depthTimer)
+    const sym = this.active
+    const coin = marketBy(sym).coin
+    const sent = performance.timeOrigin + performance.now()
+    info<{ coin: string; time: number; levels: { px: string; sz: string }[][] }>({ type: 'l2Book', coin })
+      .then(d => {
+        if (sym !== this.active) return
+        const recv = performance.timeOrigin + performance.now()
+        store.record('restRtt', recv - sent)
+        this.applyDepth(sym, d, recv, 'rest')
+        store.notify()
+      })
+      .catch(() => {})
+      .finally(() => { if (sym === this.active) this.depthTimer = window.setTimeout(() => this.pollDepth(), 1000) })
+  }
+
+  private applyDepth(sym: string, data: { time: number; levels: { px: string; sz: string }[][] }, recv: number, via: 'ws' | 'rest') {
+    const st = store.state(sym)
+    if (data.time <= st.depth.time) return // older than what we have
+    if (st.depth.time && sym === this.active) store.record('bookGap', data.time - st.depth.time)
+    const lv = (ls: { px: string; sz: string }[]): Level[] => ls.map(l => ({ px: +l.px, sz: +l.sz }))
+    st.depth = { bids: lv(data.levels[0]), asks: lv(data.levels[1]), time: data.time, recv }
+    st.depthVia = via
+    store.merge(sym)
   }
 
   /** Load candle history over REST, then stream the open candle. */
@@ -138,7 +171,6 @@ export class HyperliquidSource {
   }
 
   private lastBbo = 0
-  private lastBook = 0
 
   /** Returns false for messages that change nothing on screen. */
   private onMessage(raw: string): boolean | void {
@@ -162,12 +194,7 @@ export class HyperliquidSource {
     } else if (channel === 'l2Book') {
       const sym = this.bySymbolCoin.get(data.coin)
       if (!sym) return
-      const lv = (ls: { px: string; sz: string }[]): Level[] => ls.map(l => ({ px: +l.px, sz: +l.sz }))
-      const st = store.state(sym)
-      if (this.lastBook && sym === this.active) store.record('bookGap', recv - this.lastBook)
-      if (sym === this.active) this.lastBook = recv
-      st.depth = { bids: lv(data.levels[0]), asks: lv(data.levels[1]), time: data.time, recv }
-      store.merge(sym)
+      this.applyDepth(sym, data, recv, 'ws')
     } else if (channel === 'bbo') {
       const sym = this.bySymbolCoin.get(data.coin)
       if (!sym) return

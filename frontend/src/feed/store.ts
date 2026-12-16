@@ -15,6 +15,7 @@ export interface MarketState {
   book: Book
   /** Last full-depth snapshot (l2Book, pushed only every few seconds). */
   depth: Book
+  depthVia?: 'ws' | 'rest'
   /** Last best bid/offer (bbo, pushed every block). */
   bbo: { bid?: Level; ask?: Level; time: number; recv: number }
   trades: Trade[]
@@ -36,7 +37,7 @@ class Store {
   /** Receive-time minus exchange-time for recent trades (ms). Includes clock offset. */
   feedLag: number[] = []
   /** WebSocket delivery measurements (ms), newest last. */
-  ws = { rtt: [] as number[], bboLag: [] as number[], bboGap: [] as number[], bookGap: [] as number[], queue: [] as number[], handle: [] as number[], paint: [] as number[] }
+  ws = { rtt: [] as number[], bboLag: [] as number[], bboGap: [] as number[], bookGap: [] as number[], restRtt: [] as number[], queue: [] as number[], handle: [] as number[], paint: [] as number[] }
   record(k: keyof Store['ws'], v: number) {
     const a = this.ws[k]
     a.push(v)
