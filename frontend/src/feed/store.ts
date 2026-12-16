@@ -30,6 +30,8 @@ class Store {
   note = ''
   /** Receive-time minus exchange-time for recent trades (ms). Includes clock offset. */
   feedLag: number[] = []
+  /** WebSocket ping round-trip times to the feed (ms). */
+  rtt: number[] = []
 
   constructor() {
     for (const m of MARKETS) {
@@ -71,12 +73,12 @@ class Store {
     }
   }
 
-  addTrades(sym: string, ts: Trade[]) {
+  addTrades(sym: string, ts: Trade[], measure = true) {
     const s = this.state(sym)
     s.trades.unshift(...ts)
     s.trades.length = Math.min(s.trades.length, 80)
-    for (const t of ts) this.feedLag.push(t.recv - t.t)
-    if (this.feedLag.length > 200) this.feedLag.splice(0, this.feedLag.length - 200)
+    if (measure) for (const t of ts) this.feedLag.push(t.recv - t.t)
+    if (this.feedLag.length > 1000) this.feedLag.splice(0, this.feedLag.length - 1000)
   }
 
   /** Book grouped to `group` price increments, `depth` levels per side. */

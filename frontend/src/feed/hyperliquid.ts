@@ -18,6 +18,8 @@ export class HyperliquidSource {
   private ws: WebSocket | null = null
   private subs = new Set<string>() // JSON of active subscriptions, re-sent on reconnect
   private ping = 0
+  private pingAt = 0
+  private seenTrades = new Set<string>() // first trades message per coin is a snapshot of old trades
   private retry = 0
   private bySymbolCoin = new Map(MARKETS.map(m => [m.coin, m.symbol]))
   private active = ''
@@ -46,13 +48,16 @@ export class HyperliquidSource {
       this.send({ method: 'subscribe', subscription: { type: 'allMids' } })
       for (const s of this.subs) this.send({ method: 'subscribe', subscription: JSON.parse(s) })
       clearInterval(this.ping)
-      this.ping = window.setInterval(() => this.send({ method: 'ping' }), 20000)
+      const ping = () => { this.pingAt = performance.now(); this.send({ method: 'ping' }) }
+      ping()
+      this.ping = window.setInterval(ping, 5000)
       store.notify()
       onOpen?.(true)
     }
     ws.onmessage = e => this.onMessage(e.data)
     ws.onerror = () => onOpen?.(false)
     ws.onclose = () => {
+      this.seenTrades.clear()
       clearInterval(this.ping)
       if (store.status !== 'live') return
       store.note = 'Reconnecting…'
@@ -129,6 +134,11 @@ export class HyperliquidSource {
     let msg: { channel: string; data: any }
     try { msg = JSON.parse(raw) } catch { return }
     const { channel, data } = msg
+    if (channel === 'pong') {
+      store.rtt.push(performance.now() - this.pingAt)
+      if (store.rtt.length > 200) store.rtt.shift()
+      return
+    }
     if (channel === 'allMids') {
       const mids: Record<string, string> = data.mids ?? data
       for (const [coin, px] of Object.entries(mids)) {
@@ -151,9 +161,11 @@ export class HyperliquidSource {
       if (!list.length) return
       const sym = this.bySymbolCoin.get(list[0].coin)
       if (!sym) return
+      const snapshot = !this.seenTrades.has(list[0].coin)
+      this.seenTrades.add(list[0].coin)
       const ts: Trade[] = list.map(t => ({ id: String(t.tid), px: +t.px, sz: +t.sz, side: (t.side === 'B' ? 'buy' : 'sell') as Side, t: t.time, recv }))
       ts.sort((a, b) => b.t - a.t)
-      store.addTrades(sym, ts)
+      store.addTrades(sym, ts, !snapshot)
       for (const t of [...ts].reverse()) store.pushPrice(sym, t.px, t.t, t.sz, TIMEFRAMES)
     } else if (channel === 'activeAssetCtx') {
       const sym = this.bySymbolCoin.get(data.coin)

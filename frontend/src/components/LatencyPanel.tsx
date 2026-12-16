@@ -1,13 +1,16 @@
 import { useState } from 'react'
 import { GATEWAYS } from '../gateway/gateways'
-import { latency, STAGES } from '../gateway/latency'
+import { latency, pct, STAGES } from '../gateway/latency'
+import { store } from '../feed'
 import { canTest, gatewayNow, replayLast, setGateway, tamperTest } from '../gateway/orderPath'
-import { fmt, ms, time, useLatency } from '../hooks'
+import { fmt, ms, time, useFeed, useLatency } from '../hooks'
 
 const KINDS = [['valid', 'Valid'], ['modified', 'Modified in transit'], ['replayed', 'Replayed']] as const
 
 export function LatencyPanel() {
-  useLatency()
+  useLatency(); useFeed()
+  const lag = store.feedLag, rtt = store.rtt
+  const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN)
   const [note, setNote] = useState('')
   const gw = gatewayNow()
   const recs = latency.recs.slice(0, 40)
@@ -39,6 +42,18 @@ export function LatencyPanel() {
       </div>
 
       <div className="lat-grid">
+        <div className="lat-card">
+          <h4>Feed: {store.source || '—'} → blackbird <span className="dim">n = {lag.length}</span></h4>
+          <table>
+            <thead><tr><th>Measure</th><th>Mean</th><th>Median</th><th>p99</th></tr></thead>
+            <tbody>
+              <tr><td>Trade time → received</td><td>{ms(mean(lag))}</td><td>{ms(pct(lag, 50))}</td><td>{ms(pct(lag, 99))}</td></tr>
+              <tr><td>WebSocket round trip</td><td>{ms(mean(rtt))}</td><td>{ms(pct(rtt, 50))}</td><td>{ms(pct(rtt, 99))}</td></tr>
+              <tr><td>Network one-way (≈ RTT / 2)</td><td>{ms(mean(rtt) / 2)}</td><td>{ms(pct(rtt, 50) / 2)}</td><td>—</td></tr>
+            </tbody>
+          </table>
+          <p className="lat-note">Trade time is the exchange's block time, so this includes exchange-side publishing delay and this computer's clock offset.</p>
+        </div>
         {GATEWAYS.map(g => {
           const s = latency.summary(g.id)
           const d = latency.detection(g.id)
