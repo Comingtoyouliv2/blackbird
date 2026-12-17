@@ -208,9 +208,12 @@ class Account {
       if (above ? v <= ref : v >= ref) return rej(`Take-profit / stop-loss on the wrong side of the entry price`)
     }
     if (o.type === 'limit' && o.tif === 'ALO' && this.crosses(o.sym, o.side, o.px!)) return rej('Post-only order would take liquidity')
-    const ref = o.px ?? o.trigger ?? mark
+    // Market orders are checked at the price they would actually fill at (walking the book).
+    const ref = o.px ?? o.trigger ?? (this.sweep(o.sym, o.side, o.size)?.px || mark)
     const opening = !pos || pos.side === o.side ? o.size : Math.max(0, o.size - pos.size)
-    if (!o.reduceOnly && (opening * ref) / o.lev > this.available() + 1e-9) return rej('Insufficient margin')
+    const need = (opening * ref) / o.lev + opening * ref * TAKER
+    const have = this.available()
+    if (!o.reduceOnly && need > have + 1e-9) return rej(`Insufficient margin: needs ${need.toFixed(2)} USDC (incl. fee), available ${have.toFixed(2)} USDC. Lower the size or raise leverage.`)
 
     if (o.type === 'market') return this.take(o, undefined, 'order')
     if (o.type === 'limit') {
@@ -264,7 +267,7 @@ class Account {
     if (next.px != null && !(next.px > 0)) return 'Enter a price'
     if (next.type === 'limit' && next.tif === 'ALO' && this.crosses(o.sym, o.side, next.px!)) return 'Post-only order would take liquidity'
     const extra = (((next.px ?? next.trigger!) * next.size) - ((o.px ?? o.trigger!) * o.size)) / o.lev
-    if (!o.reduceOnly && extra > this.available() + 1e-9) return 'Insufficient margin'
+    if (!o.reduceOnly && extra > this.available() + 1e-9) return `Insufficient margin: needs ${extra.toFixed(2)} more USDC, available ${this.available().toFixed(2)} USDC`
     Object.assign(o, ch)
     this.emit()
     return null

@@ -43,7 +43,8 @@ export function OrderForm({ market, pick, onToast }: { market: Market; pick: { p
   const avail = account.available()
   const pos = account.position(sym)
   const reducible = pos && pos.side !== side ? pos.size : 0
-  const maxSize = reduceOnly ? reducible : execPx > 0 ? (avail * lev) / execPx + reducible : 0
+  // Leave room for the taker fee and the price moving before the order arrives.
+  const maxSize = reduceOnly ? reducible : execPx > 0 ? (avail * 0.995) / (execPx * (1 / lev + TAKER)) + reducible : 0
   const sz = unit === 'usd' ? (execPx > 0 ? Math.floor((parseFloat(usd) || 0) / execPx / market.sizeStep + 1e-9) * market.sizeStep : 0) : parseFloat(size) || 0
   const notional = sz * execPx
   const margin = reduceOnly ? 0 : (Math.max(0, sz - reducible) * execPx) / lev
@@ -136,6 +137,7 @@ export function OrderForm({ market, pick, onToast }: { market: Market; pick: { p
           <input id="usd" inputMode="decimal" placeholder="0" value={unit === 'usd' ? usd : notional ? notional.toFixed(2) : ''} onChange={e => { setUsd(e.target.value); setUnit('usd'); setPct(0) }} />
           <em>USDC</em>
         </label>
+        {!reduceOnly && margin + fee > avail + 1e-9 && sz > 0 && <p className="hint warn">Needs {fmt(margin + fee)} USDC margin + fee at {lev}×, but only {fmt(avail)} is available. Max at this price: {fmt(maxSize * execPx, 0)} USDC value.</p>}
         {unit === 'usd' && parseFloat(usd) > 0 && !sz && <p className="hint">{execPx > 0 ? `Below the minimum size of ${market.sizeStep} ${market.base}` : 'Enter a price first'}</p>}
         <div className="pct">
           <input type="range" min={0} max={100} step={1} value={pct} onChange={e => onPct(+e.target.value)} aria-label="Size as % of max" />
