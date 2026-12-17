@@ -8,7 +8,7 @@ const DEPTH = 10
 export function Book({ market, onPrice }: { market: Market; onPrice: (px: number) => void }) {
   useFeed()
   const [tab, setTab] = useState<'book' | 'trades'>('book')
-  const groups = [1, 2, 5, 10].map(g => g * market.tick)
+  const groups = [1, 2, 5, 10, 100, 1000].map(g => g * market.tick)
   const [gi, setGi] = useState(0)
   const group = groups[gi]
   useEffect(() => { feed.setGroup(market.symbol, group) }, [market.symbol, group])
