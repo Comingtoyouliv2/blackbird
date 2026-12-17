@@ -18,7 +18,9 @@ export function OrderForm({ market, pick, onToast }: { market: Market; pick: { p
   const [px, setPx] = useState('')
   const [trigger, setTrigger] = useState('')
   const [size, setSize] = useState('')
-  const [unit, setUnit] = useState<'base' | 'usd'>('base')
+  // Size and order value are linked: type either one and the other follows the price.
+  const [usd, setUsd] = useState('')
+  const [unit, setUnit] = useState<'base' | 'usd'>('base') // which field was typed last
   const [pct, setPct] = useState(0)
   const [reduceOnly, setReduceOnly] = useState(false)
   const [tif, setTif] = useState<Tif>('GTC')
@@ -31,7 +33,7 @@ export function OrderForm({ market, pick, onToast }: { market: Market; pick: { p
   const mark = markOf(sym)
   const { lev, mode } = account.setting(sym)
 
-  useEffect(() => { setPx(mark ? mark.toFixed(pd) : ''); setTrigger(''); setSize(''); setPct(0); setTp(''); setSl('') }, [sym]) // eslint-disable-line
+  useEffect(() => { setPx(mark ? mark.toFixed(pd) : ''); setTrigger(''); setSize(''); setUsd(''); setPct(0); setTp(''); setSl('') }, [sym]) // eslint-disable-line
   useEffect(() => { if (mark && !px) setPx(mark.toFixed(pd)) }, [mark > 0]) // eslint-disable-line
   useEffect(() => { if (pick) { if (type === 'market' || type === 'stop_market') setType('limit'); setPx(pick.px.toFixed(pd)) } }, [pick]) // eslint-disable-line
 
@@ -42,8 +44,7 @@ export function OrderForm({ market, pick, onToast }: { market: Market; pick: { p
   const pos = account.position(sym)
   const reducible = pos && pos.side !== side ? pos.size : 0
   const maxSize = reduceOnly ? reducible : execPx > 0 ? (avail * lev) / execPx + reducible : 0
-  const raw = parseFloat(size) || 0
-  const sz = unit === 'usd' ? (execPx > 0 ? Math.floor(raw / execPx / market.sizeStep) * market.sizeStep : 0) : raw
+  const sz = unit === 'usd' ? (execPx > 0 ? Math.floor((parseFloat(usd) || 0) / execPx / market.sizeStep + 1e-9) * market.sizeStep : 0) : parseFloat(size) || 0
   const notional = sz * execPx
   const margin = reduceOnly ? 0 : (Math.max(0, sz - reducible) * execPx) / lev
   const d = side === 'buy' ? 1 : -1
@@ -53,9 +54,10 @@ export function OrderForm({ market, pick, onToast }: { market: Market; pick: { p
 
   const onPct = (v: number) => {
     setPct(v)
+    setUnit('base')
     if (!v) return setSize('')
     const base = Math.floor((maxSize * v) / 100 / market.sizeStep) * market.sizeStep
-    setSize(unit === 'base' ? base.toFixed(sd) : (base * execPx).toFixed(2))
+    setSize(base.toFixed(sd))
   }
 
   const changeSetting = (s: { lev?: number; mode?: 'cross' | 'isolated' }) => {
@@ -77,7 +79,7 @@ export function OrderForm({ market, pick, onToast }: { market: Market; pick: { p
     setBusy(false)
     if (!r.ok) return onToast(r.msg, false)
     onToast(`${r.msg}: ${side === 'buy' ? 'buy' : 'sell'} ${fmt(sz, sd)} ${market.base}${hasPx ? ` · limit ${fmt(parseFloat(px), pd)}` : ''}`, true)
-    setSize(''); setPct(0); setTp(''); setSl('')
+    setSize(''); setUsd(''); setPct(0); setTp(''); setSl('')
   }
 
   return (
@@ -126,9 +128,15 @@ export function OrderForm({ market, pick, onToast }: { market: Market; pick: { p
         )}
         <label className="field">
           <span>Size</span>
-          <input id="size" inputMode="decimal" placeholder="0" value={size} onChange={e => { setSize(e.target.value); setPct(0) }} />
-          <button type="button" className="unit" onClick={() => { setUnit(u => (u === 'base' ? 'usd' : 'base')); setSize(''); setPct(0) }} title="Switch size unit">{unit === 'base' ? market.base : 'USDC'} ⇄</button>
+          <input id="size" inputMode="decimal" placeholder="0" value={unit === 'base' ? size : sz ? sz.toFixed(sd) : ''} onChange={e => { setSize(e.target.value); setUnit('base'); setPct(0) }} />
+          <em>{market.base}</em>
         </label>
+        <label className="field">
+          <span>Value</span>
+          <input id="usd" inputMode="decimal" placeholder="0" value={unit === 'usd' ? usd : notional ? notional.toFixed(2) : ''} onChange={e => { setUsd(e.target.value); setUnit('usd'); setPct(0) }} />
+          <em>USDC</em>
+        </label>
+        {unit === 'usd' && parseFloat(usd) > 0 && !sz && <p className="hint">{execPx > 0 ? `Below the minimum size of ${market.sizeStep} ${market.base}` : 'Enter a price first'}</p>}
         <div className="pct">
           <input type="range" min={0} max={100} step={1} value={pct} onChange={e => onPct(+e.target.value)} aria-label="Size as % of max" />
           <div>{[0, 25, 50, 75, 100].map(v => <button type="button" key={v} onClick={() => onPct(v)}>{v}%</button>)}</div>
@@ -157,7 +165,6 @@ export function OrderForm({ market, pick, onToast }: { market: Market; pick: { p
         </button>
         <div className="summary">
           <div className="kv"><span>Order value</span><b>{notional ? compact(notional) : '—'}</b></div>
-          {unit === 'usd' && sz > 0 && <div className="kv"><span>Size</span><b>{fmt(sz, sd)} {market.base}</b></div>}
           <div className="kv"><span>Margin required</span><b>{margin ? `${fmt(margin)} USDC` : '—'}</b></div>
           <div className="kv"><span>Liquidation price</span><b>{mode === 'isolated' && sz && Number.isFinite(liq) && liq > 0 ? fmt(liq, pd) : sz ? 'Cross: see position' : '—'}</b></div>
           <div className="kv"><span>Est. fee</span><b>{fee ? `${fmt(fee, 4)} USDC` : '—'}</b></div>

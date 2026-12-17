@@ -272,3 +272,4 @@ button.lev:hover { border-color: var(--dim); }
 .fund .field { height: 34px; width: 240px; }
 .balances .lat-note { padding: 0 14px; }
 @media (max-width: 640px) { .pnl { grid-template-columns: minmax(0, 1fr); } }
+.hint { margin: -4px 0 0; color: var(--faint); font-size: 11px; }
