@@ -1,6 +1,7 @@
 // One market-data store for the whole app. A source (Hyperliquid live feed, or the
 // offline simulator) writes into it; components read from it and re-render on notify().
 import { MARKETS } from '../markets'
+import { wallNow } from '../clock'
 
 export type Side = 'buy' | 'sell'
 export interface Level { px: number; sz: number }
@@ -18,6 +19,8 @@ export interface MarketState {
   depthVia?: 'ws' | 'rest'
   /** Last best bid/offer (bbo, pushed every block). */
   bbo: { bid?: Level; ask?: Level; time: number; recv: number }
+  /** Depth aggregated by the exchange to a coarser price step, for the book display only. */
+  view?: Book & { group: number }
   trades: Trade[]
   bars: Map<string, Bar[]>
   barsReady: Set<string>
@@ -106,7 +109,12 @@ class Store {
 
   /** Book grouped to `group` price increments, `depth` levels per side. */
   grouped(sym: string, group: number, depth: number) {
-    const { bids, asks } = this.state(sym).book
+    const s = this.state(sym)
+    // Coarse steps come pre-aggregated from the exchange (20 levels per side at that step);
+    // grouping the fine 20-level book here would leave only a few rows.
+    const v = s.view
+    const useView = v && Math.abs(v.group - group) < group * 1e-6 && wallNow() - v.recv < 3000
+    const { bids, asks } = useView ? v : s.book
     const agg = (ls: Level[], up: boolean) => {
       const out: Level[] = []
       for (const l of ls) {

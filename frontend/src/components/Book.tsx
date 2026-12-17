@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { decimals, type Market } from '../markets'
-import { markOf, store } from '../feed'
+import { feed, markOf, store } from '../feed'
 import { fmt, time, useFeed } from '../hooks'
 
 const DEPTH = 10
@@ -11,6 +11,7 @@ export function Book({ market, onPrice }: { market: Market; onPrice: (px: number
   const groups = [1, 2, 5, 10].map(g => g * market.tick)
   const [gi, setGi] = useState(0)
   const group = groups[gi]
+  useEffect(() => { feed.setGroup(market.symbol, group) }, [market.symbol, group])
   const pd = decimals(market.tick)
   const sd = decimals(market.sizeStep)
 

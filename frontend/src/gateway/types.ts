@@ -48,7 +48,7 @@ export function canonical(e: Omit<Envelope, 'sig'>) {
   return JSON.stringify([e.gateway, e.session, e.seq, e.ts, p.sym, p.side, p.type, p.px ?? null, p.trigger ?? null, p.size, p.lev, p.mode, p.reduceOnly, p.tif, p.tp ?? null, p.sl ?? null])
 }
 
-export const now = () => performance.timeOrigin + performance.now()
+export { wallNow as now } from '../clock'
 
 export const b64 = (buf: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(buf)))
 export const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0))

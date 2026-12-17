@@ -1,12 +1,28 @@
 // Live public market data from Hyperliquid (no API key).
 // WebSocket: wss://api.hyperliquid.xyz/ws   REST: POST https://api.hyperliquid.xyz/info
 import { MARKETS, TIMEFRAMES, marketBy, tickFor } from '../markets'
+import { wallNow, onClockJump } from '../clock'
 import { store, type Level, type Side, type Trade } from './store'
 
 const WS_URL = import.meta.env.VITE_HL_WS ?? 'wss://api.hyperliquid.xyz/ws'
 const INFO_URL = import.meta.env.VITE_HL_INFO ?? 'https://api.hyperliquid.xyz/info'
 
 const DEPTH_MS = 200
+const VIEW_MS = 500
+
+/**
+ * l2Book params that make Hyperliquid aggregate to `group` (null if it can't).
+ * Hyperliquid prices have at most 5 significant figures; nSigFigs 2-5 rounds coarser and,
+ * at 5 figures only, mantissa 2 or 5 gives steps of 2 or 5 units.
+ */
+export function bookParams(group: number, px: number): Record<string, number> | null {
+  if (!(px > 0)) return null
+  const mag = Math.floor(Math.log10(px))
+  const near = (a: number, b: number) => Math.abs(a / b - 1) < 1e-6
+  for (const m of [1, 2, 5]) if (near(group, m * 10 ** (mag - 4))) return m === 1 ? {} : { nSigFigs: 5, mantissa: m }
+  for (const n of [4, 3, 2]) if (near(group, 10 ** (mag - n + 1))) return { nSigFigs: n }
+  return null
+}
 const MAX_INFLIGHT = 3
 
 const hlInterval = (tf: string) => (tf === '1D' ? '1d' : tf)
@@ -127,14 +143,14 @@ export class HyperliquidSource {
       this.depthTimer = window.setTimeout(tick, slow ? 1000 : DEPTH_MS)
       if (this.inflight >= MAX_INFLIGHT || document.hidden) return
       const sym = this.active
-      const sent = performance.timeOrigin + performance.now()
+      const sent = wallNow()
       this.inflight++
       fetch(INFO_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'l2Book', coin: marketBy(sym).coin }) })
         .then(async r => {
           if (r.status === 429) { this.slowUntil = performance.now() + 30000; return }
           if (!r.ok) return
           const d = await r.json()
-          const recv = performance.timeOrigin + performance.now()
+          const recv = wallNow()
           store.record('restRtt', recv - sent)
           if (sym !== this.active) return
           this.applyDepth(sym, d, recv, 'rest')
@@ -144,6 +160,39 @@ export class HyperliquidSource {
         .finally(() => { this.inflight-- })
     }
     tick()
+  }
+
+  /*
+   * Coarser book for display when the user picks a bigger price step. Hyperliquid returns 20
+   * levels per side at that step. 2 requests/s (240 weight/min) on top of the 5/s fine book.
+   * Paper fills keep using the fine book.
+   */
+  private viewGroup = 0
+  private viewTimer = 0
+  setGroup(sym: string, group: number) {
+    clearInterval(this.viewTimer)
+    this.viewGroup = group
+    const tick = () => {
+      if (document.hidden || performance.now() < this.slowUntil) return
+      const st = store.state(sym)
+      const ref = st.book.asks[0]?.px ?? st.ticker.mark
+      const params = bookParams(group, ref)
+      if (!params || !Object.keys(params).length) { st.view = undefined; return }
+      fetch(INFO_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'l2Book', coin: marketBy(sym).coin, ...params }) })
+        .then(async r => {
+          if (r.status === 429) { this.slowUntil = performance.now() + 30000; return }
+          if (!r.ok) return
+          const d = await r.json()
+          if (sym !== this.active || group !== this.viewGroup) return
+          if (st.view && st.view.group === group && d.time <= st.view.time) return
+          const lv = (ls: { px: string; sz: string }[]): Level[] => ls.map(l => ({ px: +l.px, sz: +l.sz }))
+          st.view = { bids: lv(d.levels[0]), asks: lv(d.levels[1]), time: d.time, recv: wallNow(), group }
+          store.notify()
+        })
+        .catch(() => {})
+    }
+    tick()
+    this.viewTimer = window.setInterval(tick, VIEW_MS)
   }
 
   private applyDepth(sym: string, data: { time: number; levels: { px: string; sz: string }[][] }, recv: number, via: 'ws' | 'rest') {
@@ -194,9 +243,14 @@ export class HyperliquidSource {
 
   private lastBbo = 0
 
+  constructor() {
+    // Samples taken before the clock was re-anchored are off by the jump: start over.
+    onClockJump(() => { store.feedLag.length = 0; store.ws.bboLag.length = 0 })
+  }
+
   /** Returns false for messages that change nothing on screen. */
   private onMessage(raw: string): boolean | void {
-    const recv = performance.timeOrigin + performance.now()
+    const recv = wallNow()
     let msg: { channel: string; data: any }
     try { msg = JSON.parse(raw) } catch { return }
     const { channel, data } = msg
