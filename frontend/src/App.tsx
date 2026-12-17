@@ -30,7 +30,7 @@ export default function App() {
         <Chart market={market} />
         <Book market={market} onPrice={px => setPicked({ px })} />
         <OrderForm market={market} pick={picked} onToast={onToast} />
-        <AccountTables onSelect={select} />
+        <AccountTables onSelect={select} onToast={onToast} />
       </main>
       {toast && <div className={`toast ${toast.ok ? 'ok' : 'err'}`} role="status">{toast.msg}</div>}
     </div>

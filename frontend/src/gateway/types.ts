@@ -1,13 +1,22 @@
 import type { Side } from '../feed'
 
+export type OrderType = 'market' | 'limit' | 'stop_market' | 'stop_limit'
+export type Tif = 'GTC' | 'IOC' | 'ALO'
+export type MarginMode = 'cross' | 'isolated'
+
 export interface OrderIntent {
   sym: string
   side: Side
-  type: 'market' | 'limit'
-  px?: number
+  type: OrderType
+  px?: number // limit price (limit, stop_limit)
+  trigger?: number // trigger price (stop_market, stop_limit)
   size: number
   lev: number
+  mode: MarginMode
   reduceOnly: boolean
+  tif: Tif
+  tp?: number // take-profit price set on the position once filled
+  sl?: number // stop-loss price set on the position once filled
 }
 
 /** What a gateway hands to the exchange: the order plus when it was recorded, bound together. */
@@ -36,7 +45,7 @@ export interface Gateway {
 /** Stable byte encoding of everything the signature covers. */
 export function canonical(e: Omit<Envelope, 'sig'>) {
   const p = e.payload
-  return JSON.stringify([e.gateway, e.session, e.seq, e.ts, p.sym, p.side, p.type, p.px ?? null, p.size, p.lev, p.reduceOnly])
+  return JSON.stringify([e.gateway, e.session, e.seq, e.ts, p.sym, p.side, p.type, p.px ?? null, p.trigger ?? null, p.size, p.lev, p.mode, p.reduceOnly, p.tif, p.tp ?? null, p.sl ?? null])
 }
 
 export const now = () => performance.timeOrigin + performance.now()

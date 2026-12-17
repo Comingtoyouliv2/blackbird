@@ -1,68 +1,122 @@
 import { useEffect, useState } from 'react'
-import { decimals, roundTo, type Market } from '../markets'
+import { decimals, type Market } from '../markets'
 import { markOf, type Side } from '../feed'
-import { account } from '../account'
+import { account, mmr, TAKER, MAKER } from '../account'
 import { gatewayNow, submit as send } from '../gateway/orderPath'
+import type { OrderType, Tif } from '../gateway/types'
 import { compact, fmt, signed, useAccount, useFeed, useLatency } from '../hooks'
+
+const TYPES: [OrderType, string][] = [['market', 'Market'], ['limit', 'Limit'], ['stop_market', 'Stop market'], ['stop_limit', 'Stop limit']]
+const TIFS: [Tif, string][] = [['GTC', 'GTC'], ['IOC', 'IOC'], ['ALO', 'Post only']]
 
 export function OrderForm({ market, pick, onToast }: { market: Market; pick: { px: number } | null; onToast: (msg: string, ok: boolean) => void }) {
   useFeed(); useAccount(); useLatency()
+  const sym = market.symbol
   const [busy, setBusy] = useState(false)
   const [side, setSide] = useState<Side>('buy')
-  const [type, setType] = useState<'market' | 'limit'>('limit')
+  const [type, setType] = useState<OrderType>('limit')
   const [px, setPx] = useState('')
+  const [trigger, setTrigger] = useState('')
   const [size, setSize] = useState('')
+  const [unit, setUnit] = useState<'base' | 'usd'>('base')
   const [pct, setPct] = useState(0)
-  const [lev, setLev] = useState(10)
   const [reduceOnly, setReduceOnly] = useState(false)
+  const [tif, setTif] = useState<Tif>('GTC')
+  const [tpsl, setTpsl] = useState(false)
+  const [tp, setTp] = useState('')
+  const [sl, setSl] = useState('')
+  const [levOpen, setLevOpen] = useState(false)
   const pd = decimals(market.tick)
   const sd = decimals(market.sizeStep)
-  const mark = markOf(market.symbol)
+  const mark = markOf(sym)
+  const { lev, mode } = account.setting(sym)
 
-  useEffect(() => { setPx(mark ? mark.toFixed(pd) : ''); setSize(''); setPct(0); setLev(l => Math.min(l, market.maxLev)) }, [market]) // eslint-disable-line
+  useEffect(() => { setPx(mark ? mark.toFixed(pd) : ''); setTrigger(''); setSize(''); setPct(0); setTp(''); setSl('') }, [sym]) // eslint-disable-line
   useEffect(() => { if (mark && !px) setPx(mark.toFixed(pd)) }, [mark > 0]) // eslint-disable-line
-  useEffect(() => { if (pick) { setType('limit'); setPx(pick.px.toFixed(pd)) } }, [pick]) // eslint-disable-line
+  useEffect(() => { if (pick) { if (type === 'market' || type === 'stop_market') setType('limit'); setPx(pick.px.toFixed(pd)) } }, [pick]) // eslint-disable-line
 
-  const execPx = type === 'market' ? mark : parseFloat(px) || 0
+  const hasPx = type === 'limit' || type === 'stop_limit'
+  const hasTrig = type === 'stop_market' || type === 'stop_limit'
+  const execPx = hasPx ? parseFloat(px) || 0 : hasTrig ? parseFloat(trigger) || 0 : mark
   const avail = account.available()
-  const maxSize = execPx > 0 ? (avail * lev) / execPx : 0
-  const sz = parseFloat(size) || 0
+  const pos = account.position(sym)
+  const reducible = pos && pos.side !== side ? pos.size : 0
+  const maxSize = reduceOnly ? reducible : execPx > 0 ? (avail * lev) / execPx + reducible : 0
+  const raw = parseFloat(size) || 0
+  const sz = unit === 'usd' ? (execPx > 0 ? Math.floor(raw / execPx / market.sizeStep) * market.sizeStep : 0) : raw
   const notional = sz * execPx
-  const margin = notional / lev
-  const liq = side === 'buy' ? execPx * (1 - 1 / lev + 0.005) : execPx * (1 + 1 / lev - 0.005)
-  const pos = account.positions.find(p => p.sym === market.symbol)
+  const margin = reduceOnly ? 0 : (Math.max(0, sz - reducible) * execPx) / lev
+  const d = side === 'buy' ? 1 : -1
+  // Isolated: margin + (L − entry)·size·d = L·size·mmr, with margin = entry·size/lev
+  const liq = mode === 'isolated' ? (execPx / lev - execPx * d) / (mmr(sym) - d) : NaN
+  const fee = notional * (type === 'market' || type === 'stop_market' ? TAKER : tif === 'ALO' ? MAKER : TAKER)
 
   const onPct = (v: number) => {
     setPct(v)
-    setSize(v ? roundTo(Math.floor((maxSize * v) / 100 / market.sizeStep) * market.sizeStep, market.sizeStep).toFixed(sd) : '')
+    if (!v) return setSize('')
+    const base = Math.floor((maxSize * v) / 100 / market.sizeStep) * market.sizeStep
+    setSize(unit === 'base' ? base.toFixed(sd) : (base * execPx).toFixed(2))
+  }
+
+  const changeSetting = (s: { lev?: number; mode?: 'cross' | 'isolated' }) => {
+    const err = account.setSetting(sym, s)
+    if (err) onToast(err, false)
   }
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (busy) return
     setBusy(true)
-    const r = await send({ sym: market.symbol, side, type, px: type === 'limit' ? parseFloat(px) : undefined, size: sz, lev, reduceOnly })
+    const r = await send({
+      sym, side, type, size: sz, lev, mode, reduceOnly, tif: type === 'limit' ? tif : 'GTC',
+      px: hasPx ? parseFloat(px) : undefined,
+      trigger: hasTrig ? parseFloat(trigger) : undefined,
+      tp: tpsl && !reduceOnly && parseFloat(tp) > 0 ? parseFloat(tp) : undefined,
+      sl: tpsl && !reduceOnly && parseFloat(sl) > 0 ? parseFloat(sl) : undefined,
+    })
     setBusy(false)
     if (!r.ok) return onToast(r.msg, false)
-    onToast(`${r.msg}: ${side === 'buy' ? 'long' : 'short'} ${fmt(sz, sd)} ${market.base}${type === 'limit' ? ` @ ${fmt(parseFloat(px), pd)}` : ''}`, true)
-    setSize(''); setPct(0)
+    onToast(`${r.msg}: ${side === 'buy' ? 'buy' : 'sell'} ${fmt(sz, sd)} ${market.base}${hasPx ? ` · limit ${fmt(parseFloat(px), pd)}` : ''}`, true)
+    setSize(''); setPct(0); setTp(''); setSl('')
   }
 
   return (
     <section className="panel order">
       <div className="seg">
-        <button className={type === 'market' ? 'on' : ''} onClick={() => setType('market')}>Market</button>
-        <button className={type === 'limit' ? 'on' : ''} onClick={() => setType('limit')}>Limit</button>
-        <div className="lev">Cross <b>{lev}×</b></div>
+        <div className="modes">
+          {(['cross', 'isolated'] as const).map(m => (
+            <button key={m} type="button" className={mode === m ? 'on' : ''} onClick={() => changeSetting({ mode: m })}>{m === 'cross' ? 'Cross' : 'Isolated'}</button>
+          ))}
+        </div>
+        <button type="button" className="lev" onClick={() => setLevOpen(o => !o)} aria-expanded={levOpen}>Leverage <b>{lev}×</b></button>
+      </div>
+      {levOpen && (
+        <div className="levbox">
+          <input type="range" min={1} max={market.maxLev} value={lev} onChange={e => changeSetting({ lev: +e.target.value })} aria-label="Leverage" />
+          <div>{[1, 2, 5, 10, 20, market.maxLev].filter((v, i, a) => v <= market.maxLev && a.indexOf(v) === i).map(v => (
+            <button key={v} type="button" className={v === lev ? 'on' : ''} onClick={() => changeSetting({ lev: v })}>{v}×</button>
+          ))}</div>
+          <p>Max {market.maxLev}× · maintenance margin {fmt(mmr(sym) * 100)}%</p>
+        </div>
+      )}
+      <div className="types">
+        {TYPES.map(([k, l]) => <button key={k} type="button" className={type === k ? 'on' : ''} onClick={() => setType(k)}>{l}</button>)}
       </div>
       <div className="sides">
-        <button className={side === 'buy' ? 'buy on' : 'buy'} onClick={() => setSide('buy')}>Buy / Long</button>
-        <button className={side === 'sell' ? 'sell on' : 'sell'} onClick={() => setSide('sell')}>Sell / Short</button>
+        <button type="button" className={side === 'buy' ? 'buy on' : 'buy'} onClick={() => setSide('buy')}>Buy / Long</button>
+        <button type="button" className={side === 'sell' ? 'sell on' : 'sell'} onClick={() => setSide('sell')}>Sell / Short</button>
       </div>
       <form onSubmit={submit}>
-        <div className="kv"><span>Available</span><b>{fmt(avail)} USDC</b></div>
+        <div className="kv"><span>Available to trade</span><b>{fmt(avail)} USDC</b></div>
         <div className="kv"><span>Current position</span><b className={pos ? (pos.side === 'buy' ? 'up' : 'down') : ''}>{pos ? `${pos.side === 'buy' ? '' : '−'}${fmt(pos.size, sd)} ${market.base}` : '—'}</b></div>
-        {type === 'limit' && (
+        {hasTrig && (
+          <label className="field">
+            <span>Trigger</span>
+            <input id="trigger" inputMode="decimal" placeholder={mark ? mark.toFixed(pd) : ''} value={trigger} onChange={e => setTrigger(e.target.value)} />
+            <em>USDC</em>
+          </label>
+        )}
+        {hasPx && (
           <label className="field">
             <span>Price</span>
             <input id="px" inputMode="decimal" value={px} onChange={e => setPx(e.target.value)} />
@@ -73,29 +127,40 @@ export function OrderForm({ market, pick, onToast }: { market: Market; pick: { p
         <label className="field">
           <span>Size</span>
           <input id="size" inputMode="decimal" placeholder="0" value={size} onChange={e => { setSize(e.target.value); setPct(0) }} />
-          <em>{market.base}</em>
+          <button type="button" className="unit" onClick={() => { setUnit(u => (u === 'base' ? 'usd' : 'base')); setSize(''); setPct(0) }} title="Switch size unit">{unit === 'base' ? market.base : 'USDC'} ⇄</button>
         </label>
         <div className="pct">
           <input type="range" min={0} max={100} step={1} value={pct} onChange={e => onPct(+e.target.value)} aria-label="Size as % of max" />
           <div>{[0, 25, 50, 75, 100].map(v => <button type="button" key={v} onClick={() => onPct(v)}>{v}%</button>)}</div>
         </div>
-        <label className="field slim">
-          <span>Leverage</span>
-          <input type="range" min={1} max={market.maxLev} value={lev} onChange={e => setLev(+e.target.value)} aria-label="Leverage" />
-          <em>{lev}×</em>
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={reduceOnly} onChange={e => setReduceOnly(e.target.checked)} /> Reduce only
-        </label>
+        <div className="opts">
+          <label className="check"><input type="checkbox" checked={reduceOnly} onChange={e => setReduceOnly(e.target.checked)} /> Reduce only</label>
+          {!reduceOnly && <label className="check"><input type="checkbox" checked={tpsl} onChange={e => setTpsl(e.target.checked)} /> Take profit / Stop loss</label>}
+          {type === 'limit' && (
+            <select aria-label="Time in force" value={tif} onChange={e => setTif(e.target.value as Tif)}>
+              {TIFS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+          )}
+        </div>
+        {tpsl && !reduceOnly && (
+          <div className="tpsl">
+            <label className="field"><span>TP price</span><input id="tp" inputMode="decimal" placeholder={side === 'buy' ? 'Above entry' : 'Below entry'} value={tp} onChange={e => setTp(e.target.value)} /></label>
+            <label className="field"><span>SL price</span><input id="sl" inputMode="decimal" placeholder={side === 'buy' ? 'Below entry' : 'Above entry'} value={sl} onChange={e => setSl(e.target.value)} /></label>
+            {execPx > 0 && sz > 0 && (
+              <div className="kv"><span>At TP / SL</span><b><i className="up">{parseFloat(tp) > 0 ? signed((parseFloat(tp) - execPx) * sz * d) : '—'}</i> / <i className="down">{parseFloat(sl) > 0 ? signed((parseFloat(sl) - execPx) * sz * d) : '—'}</i></b></div>
+            )}
+          </div>
+        )}
         <div className="kv"><span>Order path</span><b className="gw">{gatewayNow().label} gateway</b></div>
         <button className={`submit ${side}`} type="submit" disabled={busy}>
-          {side === 'buy' ? 'Buy / Long' : 'Sell / Short'} {market.base}
+          {busy ? 'Sending…' : `${side === 'buy' ? 'Buy / Long' : 'Sell / Short'} ${market.base}`}
         </button>
         <div className="summary">
           <div className="kv"><span>Order value</span><b>{notional ? compact(notional) : '—'}</b></div>
+          {unit === 'usd' && sz > 0 && <div className="kv"><span>Size</span><b>{fmt(sz, sd)} {market.base}</b></div>}
           <div className="kv"><span>Margin required</span><b>{margin ? `${fmt(margin)} USDC` : '—'}</b></div>
-          <div className="kv"><span>Est. liquidation price</span><b>{sz ? fmt(liq, pd) : '—'}</b></div>
-          <div className="kv"><span>Fees (taker / maker)</span><b>0.045% / 0.015%</b></div>
+          <div className="kv"><span>Liquidation price</span><b>{mode === 'isolated' && sz && Number.isFinite(liq) && liq > 0 ? fmt(liq, pd) : sz ? 'Cross: see position' : '—'}</b></div>
+          <div className="kv"><span>Est. fee</span><b>{fee ? `${fmt(fee, 4)} USDC` : '—'}</b></div>
         </div>
       </form>
       <AccountBox />
@@ -106,14 +171,16 @@ export function OrderForm({ market, pick, onToast }: { market: Market; pick: { p
 function AccountBox() {
   const upnl = account.positions.reduce((a, p) => a + account.upnl(p), 0)
   const eq = account.equity()
-  const used = account.usedMargin()
+  const maint = account.crossMaint()
+  const ce = account.crossEquity()
   return (
     <div className="acct">
       <h3>Account</h3>
       <div className="kv"><span>Equity</span><b>{fmt(eq)} USDC</b></div>
+      <div className="kv"><span>Balance</span><b>{fmt(account.balance)}</b></div>
       <div className="kv"><span>Unrealized PnL</span><b className={upnl >= 0 ? 'up' : 'down'}>{signed(upnl)}</b></div>
-      <div className="kv"><span>Margin used</span><b>{fmt(used)}</b></div>
-      <div className="kv"><span>Margin ratio</span><b>{eq > 0 ? fmt((used / eq) * 100) : '—'}%</b></div>
+      <div className="kv"><span>Margin in use</span><b>{fmt(account.usedMargin())}</b></div>
+      <div className="kv"><span>Cross margin ratio</span><b className={ce > 0 && maint / ce > 0.7 ? 'down' : ''}>{ce > 0 ? fmt((maint / ce) * 100) : '—'}%</b></div>
     </div>
   )
 }

@@ -141,7 +141,7 @@ table { border-collapse: collapse; }
 .seg { display: flex; align-items: stretch; gap: 18px; height: 36px; margin: 0 -14px; padding: 0 14px; border-bottom: 1px solid var(--line); }
 .seg button { color: var(--faint); font-weight: 500; border-bottom: 1px solid transparent; margin-bottom: -1px; }
 .seg button.on { color: var(--ink); border-color: var(--ink); }
-.lev { margin: auto 0 auto auto; color: var(--faint); font-size: 11px; border: 1px solid var(--line-2); border-radius: 4px; padding: 3px 7px; }
+.seg .lev { margin: auto 0 auto auto; border-bottom: 1px solid var(--line-2); color: var(--faint); font-size: 11px; border: 1px solid var(--line-2); border-radius: 4px; padding: 3px 7px; }
 .lev b { color: var(--ink); font-family: var(--num); font-weight: 500; }
 .sides { display: grid; grid-template-columns: 1fr 1fr; background: var(--raise); border-radius: 7px; padding: 2px; }
 .sides button { padding: 7px; border-radius: 5px; font-weight: 500; color: var(--faint); transition: all 0.15s; }
@@ -232,3 +232,43 @@ form { display: flex; flex-direction: column; gap: 10px; }
 
 .lat-card.feed { grid-column: 1 / -1; }
 .lat-card.feed tr.tot td { border-top: 0; padding-top: 3px; }
+
+/* Paper trading controls */
+.seg .modes { display: flex; gap: 16px; align-items: stretch; }
+.seg .modes button { color: var(--faint); font-weight: 500; border-bottom: 1px solid transparent; margin-bottom: -1px; }
+.seg .modes button.on { color: var(--ink); border-color: var(--ink); }
+button.lev:hover { border-color: var(--dim); }
+.levbox { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--raise); }
+.levbox input { accent-color: var(--ink); width: 100%; }
+.levbox div { display: flex; gap: 4px; }
+.levbox div button { flex: 1; border: 1px solid var(--line-2); border-radius: 4px; padding: 3px 0; color: var(--dim); font-size: 11px; }
+.levbox div button.on { color: var(--ink); border-color: var(--dim); }
+.levbox p { margin: 0; color: var(--faint); font-size: 11px; }
+.types { display: flex; gap: 2px; background: var(--raise); border-radius: 6px; padding: 2px; }
+.types button { flex: 1; padding: 5px 0; border-radius: 4px; color: var(--faint); font-size: 11px; font-weight: 500; white-space: nowrap; }
+.types button.on { background: var(--hover); color: var(--ink); }
+.field .unit { color: var(--dim); font-size: 11px; white-space: nowrap; }
+.field .unit:hover { color: var(--ink); }
+.opts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.opts select { margin-left: auto; background: var(--bg); border: 1px solid var(--line-2); border-radius: 4px; padding: 3px 6px; font-size: 11px; color: var(--dim); }
+.tpsl { display: flex; flex-direction: column; gap: 8px; }
+.tpsl .field span { width: 60px; }
+.kv b i { font-style: normal; }
+.inline { display: flex; gap: 4px; align-items: center; }
+.inline input { width: 84px; background: var(--bg); border: 1px solid var(--line-2); border-radius: 4px; padding: 4px 6px; font-size: 12px; outline: 0; }
+.inline input:focus { border-color: var(--dim); }
+.small.ghost { border-color: transparent; }
+.small.ghost:hover { border-color: var(--line-2); }
+.pnl { padding: 14px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.stats div { background: var(--panel); padding: 10px 12px; display: flex; flex-direction: column; gap: 3px; }
+.stats span { color: var(--faint); font-size: 11px; }
+.stats b { font-weight: 500; font-size: 15px; }
+.spark { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-height: 160px; }
+.spark span { color: var(--faint); font-size: 11px; }
+.spark svg { flex: 1; width: 100%; min-height: 120px; }
+.balances { padding: 0 0 14px; display: flex; flex-direction: column; gap: 12px; }
+.fund { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 0 14px; }
+.fund .field { height: 34px; width: 240px; }
+.balances .lat-note { padding: 0 14px; }
+@media (max-width: 640px) { .pnl { grid-template-columns: minmax(0, 1fr); } }

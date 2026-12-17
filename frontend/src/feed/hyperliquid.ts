@@ -49,6 +49,8 @@ export class HyperliquidSource {
       store.source = 'Hyperliquid'
       store.note = ''
       this.send({ method: 'subscribe', subscription: { type: 'allMids' } })
+      // Mark, oracle and funding for every market: needed for PnL, liquidation and funding of open positions.
+      for (const m of MARKETS) this.send({ method: 'subscribe', subscription: { type: 'activeAssetCtx', coin: m.coin } })
       for (const s of this.subs) this.send({ method: 'subscribe', subscription: JSON.parse(s) })
       clearInterval(this.ping)
       const ping = () => { this.pingAt = performance.now(); this.send({ method: 'ping' }) }
@@ -97,12 +99,12 @@ export class HyperliquidSource {
       this.lastBbo = 0
       store.state(this.active).bbo = { time: 0, recv: 0 }
       const c = marketBy(this.active).coin
-      for (const type of ['l2Book', 'bbo', 'trades', 'activeAssetCtx']) this.unsub({ type, coin: c })
+      for (const type of ['l2Book', 'bbo', 'trades']) this.unsub({ type, coin: c })
     }
     this.active = sym
     this.pollDepth()
     const coin = marketBy(sym).coin
-    for (const type of ['l2Book', 'bbo', 'trades', 'activeAssetCtx']) this.sub({ type, coin })
+    for (const type of ['l2Book', 'bbo', 'trades']) this.sub({ type, coin })
   }
 
   /*
@@ -207,7 +209,7 @@ export class HyperliquidSource {
         const st = store.state(sym)
         const p = +px
         if (!st.ticker.mark) st.ticker.mark = p
-        if (sym !== this.active) st.ticker.mark = p // active market gets markPx from activeAssetCtx
+        if (!st.ticker.oracle) st.ticker.mark = p // until activeAssetCtx gives the real mark
         const m = marketBy(sym)
         if (m.tick !== tickFor(p) && p > 0) m.tick = tickFor(p)
       }
