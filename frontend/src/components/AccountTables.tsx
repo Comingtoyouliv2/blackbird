@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { decimals, marketBy } from '../markets'
 import { account, START_BALANCE, type Order, type Position } from '../account'
 import { submit as send } from '../gateway/orderPath'
@@ -6,6 +6,10 @@ import { fmt, signed, time, useAccount, useFeed } from '../hooks'
 import { LatencyPanel } from './LatencyPanel'
 
 type Toast = (msg: string, ok: boolean) => void
+
+/** Lets the order form bring the relevant tab to the front after an order. */
+let setTabExternal: ((t: string) => void) | null = null
+export const showTab = (t: string) => setTabExternal?.(t)
 const REASON: Record<string, string> = { order: 'Order', close: 'Close', tp: 'Take profit', sl: 'Stop loss', stop: 'Stop', liquidation: 'Liquidation' }
 const TYPE: Record<string, string> = { limit: 'Limit', stop_market: 'Stop market', stop_limit: 'Stop limit' }
 const date = (t: number) => new Date(t).toLocaleString('en-GB', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
@@ -13,6 +17,7 @@ const date = (t: number) => new Date(t).toLocaleString('en-GB', { month: 'short'
 export function AccountTables({ onSelect, onToast }: { onSelect: (sym: string) => void; onToast: Toast }) {
   useFeed(); useAccount()
   const [tab, setTab] = useState('positions')
+  useEffect(() => { setTabExternal = setTab; return () => { setTabExternal = null } }, [])
   const tabs: [string, string][] = [
     ['positions', `Positions (${account.positions.length})`],
     ['orders', `Open orders (${account.orders.length})`],

@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import { decimals, type Market } from '../markets'
-import { markOf, type Side } from '../feed'
+import { markOf, store, type Side } from '../feed'
 import { account, mmr, TAKER, MAKER } from '../account'
 import { gatewayNow, submit as send } from '../gateway/orderPath'
 import type { OrderType, Tif } from '../gateway/types'
 import { compact, fmt, signed, useAccount, useFeed, useLatency } from '../hooks'
+import { showTab } from './AccountTables'
 
 const TYPES: [OrderType, string][] = [['market', 'Market'], ['limit', 'Limit'], ['stop_market', 'Stop market'], ['stop_limit', 'Stop limit']]
 const TIFS: [Tif, string][] = [['GTC', 'GTC'], ['IOC', 'IOC'], ['ALO', 'Post only']]
@@ -14,7 +15,7 @@ export function OrderForm({ market, pick, onToast }: { market: Market; pick: { p
   const sym = market.symbol
   const [busy, setBusy] = useState(false)
   const [side, setSide] = useState<Side>('buy')
-  const [type, setType] = useState<OrderType>('limit')
+  const [type, setType] = useState<OrderType>('market')
   const [px, setPx] = useState('')
   const [trigger, setTrigger] = useState('')
   const [size, setSize] = useState('')
@@ -79,7 +80,11 @@ export function OrderForm({ market, pick, onToast }: { market: Market; pick: { p
     })
     setBusy(false)
     if (!r.ok) return onToast(r.msg, false)
-    onToast(`${r.msg}: ${side === 'buy' ? 'buy' : 'sell'} ${fmt(sz, sd)} ${market.base}${hasPx ? ` · limit ${fmt(parseFloat(px), pd)}` : ''}`, true)
+    const resting = r.msg.startsWith('Resting') || r.msg.startsWith('Stop')
+    onToast(resting
+      ? `Order placed, not filled yet: it waits on the book until the price reaches ${fmt(parseFloat(hasTrig ? trigger : px), pd)}. See Open orders.`
+      : `${r.msg}: ${side === 'buy' ? 'bought' : 'sold'} ${fmt(sz, sd)} ${market.base}. See Positions.`, true)
+    showTab(resting ? 'orders' : 'positions')
     setSize(''); setUsd(''); setPct(0); setTp(''); setSl('')
   }
 
@@ -127,6 +132,13 @@ export function OrderForm({ market, pick, onToast }: { market: Market; pick: { p
             <em>USDC</em>
           </label>
         )}
+        {type === 'limit' && execPx > 0 && (() => {
+          const st = store.state(sym)
+          const best = side === 'buy' ? st.book.asks[0]?.px : st.book.bids[0]?.px
+          if (best == null) return null
+          const fills = side === 'buy' ? execPx >= best : execPx <= best
+          return <p className={`hint ${fills ? '' : 'warn'}`}>{fills ? `Fills now: at or through the best ${side === 'buy' ? 'ask' : 'bid'} (${fmt(best, pd)}).` : `Won't fill now: best ${side === 'buy' ? 'ask' : 'bid'} is ${fmt(best, pd)}. The order will wait on the book until the price reaches ${fmt(execPx, pd)}. Use Market to open a position right away.`}</p>
+        })()}
         <label className="field">
           <span>Size</span>
           <input id="size" inputMode="decimal" placeholder="0" value={unit === 'base' ? size : sz ? sz.toFixed(sd) : ''} onChange={e => { setSize(e.target.value); setUnit('base'); setPct(0) }} />
